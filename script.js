@@ -9,11 +9,16 @@ class InventorySystem {
         this.analyticsPeriod = 'today';
         this.hasUnsavedChanges = false;
         this.undoStack = [];
+        this.currentPage = 1;
+        this.itemsPerPage = 10;
         this.initializeEventListeners();
         this.initializeNavigation();
         this.initializeUnsavedChangesWarning();
         this.render();
         this.renderPOS();
+        
+        // Check for low stock on startup
+        setTimeout(() => this.checkLowStockModal(), 1000);
     }
 
     // Load data from localStorage
@@ -134,8 +139,30 @@ class InventorySystem {
         document.getElementById('exportHistoryBtn').addEventListener('click', () => this.exportHistory());
 
         // Search and filter
-        document.getElementById('searchInventory').addEventListener('input', (e) => this.filterInventory(e.target.value));
-        document.getElementById('filterCategory').addEventListener('change', (e) => this.filterInventory(document.getElementById('searchInventory').value, e.target.value));
+        document.getElementById('searchInventory').addEventListener('input', (e) => {
+            this.currentPage = 1;
+            this.filterInventory();
+        });
+        document.getElementById('filterCategory').addEventListener('change', (e) => {
+            this.currentPage = 1;
+            this.filterInventory();
+        });
+        document.getElementById('filterStockStatus').addEventListener('change', (e) => {
+            this.currentPage = 1;
+            this.filterInventory();
+        });
+
+        // Pagination controls
+        document.getElementById('prevPageBtn')?.addEventListener('click', () => {
+            if (this.currentPage > 1) {
+                this.currentPage--;
+                this.filterInventory();
+            }
+        });
+        document.getElementById('nextPageBtn')?.addEventListener('click', () => {
+            this.currentPage++;
+            this.filterInventory();
+        });
 
         // POS event listeners
         document.getElementById('searchPOS').addEventListener('input', (e) => this.filterPOSProducts(e.target.value));
@@ -368,6 +395,57 @@ class InventorySystem {
     closeModal() {
         const overlay = document.getElementById('modalOverlay');
         overlay.classList.remove('active');
+    }
+
+    // Check and show low stock modal
+    checkLowStockModal() {
+        const lowStockItems = this.inventory.filter(item => {
+            const qty = parseInt(item.quantity) || 0;
+            return qty > 0 && qty <= 5;
+        });
+
+        const outOfStockItems = this.inventory.filter(item => {
+            const qty = parseInt(item.quantity) || 0;
+            return qty === 0;
+        });
+
+        if (lowStockItems.length > 0 || outOfStockItems.length > 0) {
+            let message = '';
+            
+            if (outOfStockItems.length > 0) {
+                message += `⚠️ OUT OF STOCK (${outOfStockItems.length}):\n`;
+                outOfStockItems.slice(0, 5).forEach(item => {
+                    message += `• ${item.name}\n`;
+                });
+                if (outOfStockItems.length > 5) {
+                    message += `... and ${outOfStockItems.length - 5} more\n`;
+                }
+                message += '\n';
+            }
+
+            if (lowStockItems.length > 0) {
+                message += `📉 LOW STOCK (${lowStockItems.length}):\n`;
+                lowStockItems.slice(0, 5).forEach(item => {
+                    message += `• ${item.name} (${item.quantity} left)\n`;
+                });
+                if (lowStockItems.length > 5) {
+                    message += `... and ${lowStockItems.length - 5} more\n`;
+                }
+            }
+
+            this.showModal('⚠️', 'Inventory Alert!', message, [
+                {
+                    text: 'View Items',
+                    className: 'modal-btn-primary',
+                    onClick: () => this.navigateToPage('items')
+                },
+                {
+                    text: 'Dismiss',
+                    className: 'modal-btn-secondary',
+                    onClick: () => {}
+                }
+            ]);
+        }
     }
 
     // Handle image upload
@@ -710,20 +788,29 @@ class InventorySystem {
     }
 
     // Filter inventory
-    filterInventory(searchTerm = '', category = '') {
-        if (!searchTerm && !category) {
-            this.renderInventoryItems(this.inventory);
-            return;
-        }
+    filterInventory() {
+        const searchTerm = document.getElementById('searchInventory')?.value || '';
+        const category = document.getElementById('filterCategory')?.value || '';
+        const stockStatus = document.getElementById('filterStockStatus')?.value || '';
 
-        const filtered = this.inventory.filter(item => {
-            // Exact match or fuzzy search
+        let filtered = this.inventory.filter(item => {
+            // Search filter
             const exactMatch = item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
                               (item.barcode && item.barcode.includes(searchTerm));
             const fuzzyScore = this.fuzzySearch(searchTerm, item.name);
             const matchesSearch = !searchTerm || exactMatch || fuzzyScore > 0.6;
+            
+            // Category filter
             const matchesCategory = !category || item.category === category;
-            return matchesSearch && matchesCategory;
+            
+            // Stock status filter
+            const qty = parseInt(item.quantity) || 0;
+            let matchesStock = true;
+            if (stockStatus === 'in-stock') matchesStock = qty > 5;
+            else if (stockStatus === 'low-stock') matchesStock = qty > 0 && qty <= 5;
+            else if (stockStatus === 'out-of-stock') matchesStock = qty === 0;
+            
+            return matchesSearch && matchesCategory && matchesStock;
         });
 
         // Sort by relevance if searching
@@ -735,16 +822,37 @@ class InventorySystem {
             });
         }
 
-        this.renderInventoryItems(filtered);
+        // Pagination
+        const totalPages = Math.ceil(filtered.length / this.itemsPerPage);
+        const startIndex = (this.currentPage - 1) * this.itemsPerPage;
+        const endIndex = startIndex + this.itemsPerPage;
+        const paginatedItems = filtered.slice(startIndex, endIndex);
+
+        this.renderInventoryItems(paginatedItems, filtered.length, totalPages);
     }
 
     // Render inventory items
-    renderInventoryItems(items) {
+    renderInventoryItems(items, totalItems = 0, totalPages = 1) {
         const inventoryList = document.getElementById('inventoryList');
+        const paginationControls = document.getElementById('paginationControls');
+        const pageInfo = document.getElementById('pageInfo');
+        const prevBtn = document.getElementById('prevPageBtn');
+        const nextBtn = document.getElementById('nextPageBtn');
 
         if (items.length === 0) {
-            inventoryList.innerHTML = '<p class="empty-message">No items in inventory. Add your first item above!</p>';
+            inventoryList.innerHTML = '<p class="empty-message">No items found. Try different filters or add new items!</p>';
+            if (paginationControls) paginationControls.style.display = 'none';
             return;
+        }
+
+        // Show pagination if more than one page
+        if (totalPages > 1 && paginationControls) {
+            paginationControls.style.display = 'flex';
+            pageInfo.textContent = `Page ${this.currentPage} of ${totalPages} (${totalItems} items)`;
+            prevBtn.disabled = this.currentPage === 1;
+            nextBtn.disabled = this.currentPage === totalPages;
+        } else if (paginationControls) {
+            paginationControls.style.display = 'none';
         }
 
         inventoryList.innerHTML = items.map(item => {
@@ -798,14 +906,7 @@ class InventorySystem {
     // Render inventory list
     renderInventory() {
         console.log('Rendering inventory, total items:', this.inventory.length);
-        const searchTerm = document.getElementById('searchInventory')?.value || '';
-        const category = document.getElementById('filterCategory')?.value || '';
-        
-        if (searchTerm || category) {
-            this.filterInventory(searchTerm, category);
-        } else {
-            this.renderInventoryItems(this.inventory);
-        }
+        this.filterInventory();
     }
 
     // Format number with commas
@@ -1327,6 +1428,8 @@ class InventorySystem {
 
                     setTimeout(() => {
                         this.showModal('✅', 'Sale Completed!', `Total: ₱${total.toFixed(2)}. Thank you for your purchase!`);
+                        // Check for low stock after sale
+                        setTimeout(() => this.checkLowStockModal(), 1500);
                     }, 300);
                 }
             }

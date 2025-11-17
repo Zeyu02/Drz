@@ -18,6 +18,7 @@
     <div class="sidebar">
         <div class="logo">
             <div class="logo-icon"><img src="Logo/Drz.jpg" alt="Bicycle Parts Logo" style="width: 180px; height: auto; display: block; margin: 0 auto;"></div>
+            <div class="logo-text">DRZ</div>
         </div>
         <nav class="nav-menu">
             <a href="#" class="nav-item active" data-page="home">
@@ -161,14 +162,25 @@
                 <div class="card-header">
                     <h2>Current Inventory</h2>
                     <div class="inventory-controls">
-                        <input type="text" id="searchInventory" placeholder="🔍 Search items..." class="search-input">
+                        <input type="text" id="searchInventory" placeholder="🔍 Search by name or barcode..." class="search-input">
                         <select id="filterCategory" class="filter-select">
                             <option value="">All Categories</option>
+                        </select>
+                        <select id="filterStockStatus" class="filter-select">
+                            <option value="">All Stock Levels</option>
+                            <option value="in-stock">In Stock</option>
+                            <option value="low-stock">Low Stock (≤5)</option>
+                            <option value="out-of-stock">Out of Stock</option>
                         </select>
                     </div>
                 </div>
                 <div id="inventoryList" class="inventory-list">
                     <p class="empty-message">No items in inventory. Add your first item!</p>
+                </div>
+                <div class="pagination-controls" id="paginationControls" style="display: none;">
+                    <button class="btn btn-secondary" id="prevPageBtn">← Previous</button>
+                    <span id="pageInfo" class="page-info">Page 1 of 1</span>
+                    <button class="btn btn-secondary" id="nextPageBtn">Next →</button>
                 </div>
             </div>
         </div>

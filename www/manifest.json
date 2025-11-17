@@ -1,0 +1,18 @@
+{
+  "name": "Inventory System",
+  "short_name": "Inventory",
+  "description": "Bicycle Parts & Services Inventory Management System",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#4CAF50",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "Logo/Drz.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}
