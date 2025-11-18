@@ -11,14 +11,16 @@ class InventorySystem {
         this.undoStack = [];
         this.currentPage = 1;
         this.itemsPerPage = 10;
+        this.viewCurrentPage = 1;
+        this.viewItemsPerPage = 12;
         this.initializeEventListeners();
         this.initializeNavigation();
         this.initializeUnsavedChangesWarning();
         this.render();
         this.renderPOS();
         
-        // Check for low stock on startup
-        setTimeout(() => this.checkLowStockModal(), 1000);
+        // Update low stock banner on startup
+        setTimeout(() => this.updateGlobalLowStockBanner(), 500);
     }
 
     // Load data from localStorage
@@ -120,15 +122,22 @@ class InventorySystem {
         });
 
         // Render based on page
-        if (pageName === 'overview') {
+        if (pageName === 'home') {
+            this.renderHome();
+        } else if (pageName === 'overview') {
             this.renderOverview();
         } else if (pageName === 'pos') {
             this.renderPOS();
         } else if (pageName === 'items') {
             this.renderInventory();
+        } else if (pageName === 'view-inventory') {
+            this.renderViewInventory();
         } else if (pageName === 'history') {
             this.renderHistory();
         }
+
+        // Update global low stock banner on every page
+        this.updateGlobalLowStockBanner();
     }
 
     // Initialize event listeners
@@ -164,6 +173,34 @@ class InventorySystem {
             this.filterInventory();
         });
 
+        // View Inventory page event listeners
+        document.getElementById('viewSearchInventory')?.addEventListener('input', () => {
+            this.viewCurrentPage = 1;
+            this.filterViewInventory();
+        });
+        document.getElementById('viewFilterCategory')?.addEventListener('change', () => {
+            this.viewCurrentPage = 1;
+            this.filterViewInventory();
+        });
+        document.getElementById('viewFilterStockStatus')?.addEventListener('change', () => {
+            this.viewCurrentPage = 1;
+            this.filterViewInventory();
+        });
+        document.getElementById('viewSortBy')?.addEventListener('change', () => {
+            this.viewCurrentPage = 1;
+            this.filterViewInventory();
+        });
+        document.getElementById('viewPrevPageBtn')?.addEventListener('click', () => {
+            if (this.viewCurrentPage > 1) {
+                this.viewCurrentPage--;
+                this.filterViewInventory();
+            }
+        });
+        document.getElementById('viewNextPageBtn')?.addEventListener('click', () => {
+            this.viewCurrentPage++;
+            this.filterViewInventory();
+        });
+
         // POS event listeners
         document.getElementById('searchPOS').addEventListener('input', (e) => this.filterPOSProducts(e.target.value));
         document.getElementById('searchPOS').addEventListener('keydown', (e) => {
@@ -180,6 +217,7 @@ class InventorySystem {
         });
         document.getElementById('clearCartBtn').addEventListener('click', () => this.clearCart());
         document.getElementById('checkoutBtn').addEventListener('click', () => this.checkout());
+        document.getElementById('addLaborBtn')?.addEventListener('click', () => this.addLaborService());
 
         // POS keyboard shortcuts
         document.addEventListener('keydown', (e) => {
@@ -398,54 +436,90 @@ class InventorySystem {
     }
 
     // Check and show low stock modal
-    checkLowStockModal() {
+    updateGlobalLowStockBanner() {
         const lowStockItems = this.inventory.filter(item => {
             const qty = parseInt(item.quantity) || 0;
-            return qty > 0 && qty <= 5;
+            return qty >= 0 && qty <= 5;
         });
 
-        const outOfStockItems = this.inventory.filter(item => {
-            const qty = parseInt(item.quantity) || 0;
-            return qty === 0;
-        });
+        const banner = document.getElementById('globalLowStockBanner');
+        const countEl = document.getElementById('globalLowStockCount');
 
-        if (lowStockItems.length > 0 || outOfStockItems.length > 0) {
-            let message = '';
-            
-            if (outOfStockItems.length > 0) {
-                message += `⚠️ OUT OF STOCK (${outOfStockItems.length}):\n`;
-                outOfStockItems.slice(0, 5).forEach(item => {
-                    message += `• ${item.name}\n`;
-                });
-                if (outOfStockItems.length > 5) {
-                    message += `... and ${outOfStockItems.length - 5} more\n`;
-                }
-                message += '\n';
-            }
-
-            if (lowStockItems.length > 0) {
-                message += `📉 LOW STOCK (${lowStockItems.length}):\n`;
-                lowStockItems.slice(0, 5).forEach(item => {
-                    message += `• ${item.name} (${item.quantity} left)\n`;
-                });
-                if (lowStockItems.length > 5) {
-                    message += `... and ${lowStockItems.length - 5} more\n`;
-                }
-            }
-
-            this.showModal('⚠️', 'Inventory Alert!', message, [
-                {
-                    text: 'View Items',
-                    className: 'modal-btn-primary',
-                    onClick: () => this.navigateToPage('items')
-                },
-                {
-                    text: 'Dismiss',
-                    className: 'modal-btn-secondary',
-                    onClick: () => {}
-                }
-            ]);
+        if (lowStockItems.length > 0) {
+            countEl.textContent = lowStockItems.length;
+            banner.style.display = 'flex';
+        } else {
+            banner.style.display = 'none';
         }
+    }
+
+    // Add labor/service charge
+    addLaborService() {
+        document.getElementById('laborModal').style.display = 'flex';
+        document.getElementById('laborServiceName').value = '';
+        document.getElementById('laborServicePrice').value = '';
+        document.getElementById('laborServiceName').focus();
+    }
+
+    // Close labor modal
+    closeLaborModal() {
+        document.getElementById('laborModal').style.display = 'none';
+    }
+
+    // Quick add labor service
+    quickAddLabor(serviceName, price) {
+        const laborItem = {
+            id: 'labor-' + Date.now(),
+            name: serviceName,
+            price: price,
+            sellPrice: price,
+            quantity: 1,
+            isLabor: true
+        };
+
+        this.cart.push(laborItem);
+        this.renderCart();
+        this.saveToLocalStorage();
+        this.closeLaborModal();
+        
+        // Show success message
+        setTimeout(() => {
+            this.showModal('✅', 'Service Added!', `${serviceName} (₱${price.toFixed(2)}) added to cart.`);
+        }, 300);
+    }
+
+    // Submit custom labor service
+    submitLaborService() {
+        const serviceName = document.getElementById('laborServiceName').value.trim();
+        const servicePrice = parseFloat(document.getElementById('laborServicePrice').value);
+
+        if (!serviceName) {
+            alert('Please enter a service name!');
+            document.getElementById('laborServiceName').focus();
+            return;
+        }
+
+        if (isNaN(servicePrice) || servicePrice <= 0) {
+            alert('Please enter a valid price!');
+            document.getElementById('laborServicePrice').focus();
+            return;
+        }
+
+        const laborItem = {
+            id: 'labor-' + Date.now(),
+            name: serviceName,
+            price: servicePrice,
+            sellPrice: servicePrice,
+            quantity: 1,
+            isLabor: true
+        };
+
+        this.cart.push(laborItem);
+        this.renderCart();
+        this.saveToLocalStorage();
+        this.closeLaborModal();
+        
+        // No success modal - user can see it directly in cart
     }
 
     // Handle image upload
@@ -768,9 +842,16 @@ class InventorySystem {
     updateCategoryFilters() {
         const categories = [...new Set(this.inventory.map(item => item.category))];
         const filterSelect = document.getElementById('filterCategory');
+        const viewFilterSelect = document.getElementById('viewFilterCategory');
         
         filterSelect.innerHTML = '<option value="">All Categories</option>' +
             categories.map(cat => `<option value="${cat}">${cat}</option>`).join('');
+
+        // Update view inventory category filter
+        if (viewFilterSelect) {
+            viewFilterSelect.innerHTML = '<option value="">All Categories</option>' +
+                categories.map(cat => `<option value="${cat}">${cat}</option>`).join('');
+        }
 
         // Update POS categories
         const posCategories = document.querySelector('.pos-categories');
@@ -909,9 +990,169 @@ class InventorySystem {
         this.filterInventory();
     }
 
+    // Filter and render view inventory page
+    filterViewInventory() {
+        const searchTerm = document.getElementById('viewSearchInventory')?.value || '';
+        const category = document.getElementById('viewFilterCategory')?.value || '';
+        const stockStatus = document.getElementById('viewFilterStockStatus')?.value || '';
+        const sortBy = document.getElementById('viewSortBy')?.value || 'name-asc';
+
+        let filtered = this.inventory.filter(item => {
+            // Search filter
+            const exactMatch = item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                              (item.barcode && item.barcode.includes(searchTerm));
+            const fuzzyScore = this.fuzzySearch(searchTerm, item.name);
+            const matchesSearch = !searchTerm || exactMatch || fuzzyScore > 0.6;
+            
+            // Category filter
+            const matchesCategory = !category || item.category === category;
+            
+            // Stock status filter
+            const qty = parseInt(item.quantity) || 0;
+            let matchesStock = true;
+            if (stockStatus === 'in-stock') matchesStock = qty > 5;
+            else if (stockStatus === 'low-stock') matchesStock = qty > 0 && qty <= 5;
+            else if (stockStatus === 'out-of-stock') matchesStock = qty === 0;
+            
+            return matchesSearch && matchesCategory && matchesStock;
+        });
+
+        // Sort
+        filtered.sort((a, b) => {
+            const qtyA = parseInt(a.quantity) || 0;
+            const qtyB = parseInt(b.quantity) || 0;
+            
+            switch(sortBy) {
+                case 'name-asc':
+                    return a.name.localeCompare(b.name);
+                case 'name-desc':
+                    return b.name.localeCompare(a.name);
+                case 'stock-high':
+                    return qtyB - qtyA;
+                case 'stock-low':
+                    return qtyA - qtyB;
+                default:
+                    return a.name.localeCompare(b.name);
+            }
+        });
+
+        // Pagination
+        const totalPages = Math.ceil(filtered.length / this.viewItemsPerPage);
+        const startIndex = (this.viewCurrentPage - 1) * this.viewItemsPerPage;
+        const endIndex = startIndex + this.viewItemsPerPage;
+        const paginatedItems = filtered.slice(startIndex, endIndex);
+
+        this.renderViewInventory(paginatedItems, filtered.length, totalPages);
+    }
+
+    // Render view inventory page
+    renderViewInventory(items = null, totalItems = 0, totalPages = 1) {
+        // Update stats
+        const totalItemsCount = this.inventory.length;
+        const inStockCount = this.inventory.filter(item => parseInt(item.quantity) > 5).length;
+        const lowStockCount = this.inventory.filter(item => {
+            const qty = parseInt(item.quantity);
+            return qty > 0 && qty <= 5;
+        }).length;
+        const outOfStockCount = this.inventory.filter(item => parseInt(item.quantity) === 0).length;
+
+        document.getElementById('totalItemsCount').textContent = totalItemsCount;
+        document.getElementById('inStockCount').textContent = inStockCount;
+        document.getElementById('lowStockCount').textContent = lowStockCount;
+        document.getElementById('outOfStockCount').textContent = outOfStockCount;
+
+        // If items not provided, filter and get them
+        if (items === null) {
+            this.filterViewInventory();
+            return;
+        }
+
+        const viewGrid = document.getElementById('viewInventoryGrid');
+        const paginationControls = document.getElementById('viewPaginationControls');
+        const pageInfo = document.getElementById('viewPageInfo');
+        const prevBtn = document.getElementById('viewPrevPageBtn');
+        const nextBtn = document.getElementById('viewNextPageBtn');
+
+        if (items.length === 0) {
+            viewGrid.innerHTML = '<p class="empty-message">No items found. Try different filters!</p>';
+            if (paginationControls) paginationControls.style.display = 'none';
+            return;
+        }
+
+        // Show pagination if more than one page
+        if (totalPages > 1 && paginationControls) {
+            paginationControls.style.display = 'flex';
+            pageInfo.textContent = `Page ${this.viewCurrentPage} of ${totalPages} (${totalItems} items)`;
+            prevBtn.disabled = this.viewCurrentPage === 1;
+            nextBtn.disabled = this.viewCurrentPage === totalPages;
+        } else if (paginationControls) {
+            paginationControls.style.display = 'none';
+        }
+
+        viewGrid.innerHTML = items.map(item => {
+            const quantity = parseInt(item.quantity) || 0;
+            const sellPrice = parseFloat(item.sellPrice || item.price) || 0;
+            
+            let stockClass = '';
+            let stockBadge = '';
+            if (quantity === 0) {
+                stockClass = 'out-of-stock';
+                stockBadge = '<span class="view-card-badge out">Out of Stock</span>';
+            } else if (quantity <= 5) {
+                stockClass = 'low-stock';
+                stockBadge = '<span class="view-card-badge low">Low Stock</span>';
+            } else {
+                stockClass = 'in-stock';
+                stockBadge = '<span class="view-card-badge in">In Stock</span>';
+            }
+            
+            const imageDisplay = item.image 
+                ? `<img src="${item.image}" alt="${item.name}" class="view-card-image">` 
+                : `<div class="view-card-image-placeholder">🚴</div>`;
+            
+            return `
+                <div class="view-inventory-card ${stockClass}">
+                    ${imageDisplay}
+                    <div class="view-card-info">
+                        <h3 class="view-card-title">${item.name}</h3>
+                        ${item.barcode ? `<p class="view-card-barcode">Barcode: ${item.barcode}</p>` : ''}
+                        <p class="view-card-category">Category: ${item.category || 'Uncategorized'}</p>
+                        <div class="view-card-stock">
+                            <span class="view-card-quantity">${quantity.toLocaleString()} units</span>
+                            ${stockBadge}
+                        </div>
+                        <p class="view-card-price">Price: ₱${this.formatNumber(sellPrice)}</p>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
     // Format number with commas
     formatNumber(num) {
         return num.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    }
+
+    // Render home page stats
+    renderHome() {
+        const inventoryCount = this.inventory.length;
+        const lowStockCount = this.inventory.filter(item => {
+            const qty = parseInt(item.quantity) || 0;
+            return qty >= 0 && qty <= 5;
+        }).length;
+
+        // Calculate today's sales
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const todaySales = this.history.filter(entry => {
+            return entry.action === 'SALE' && new Date(entry.timestamp) >= today;
+        }).reduce((sum, sale) => {
+            return sum + (parseFloat(sale.sellPrice || sale.price) * parseInt(sale.quantity));
+        }, 0);
+
+        document.getElementById('homeInventoryCount').textContent = inventoryCount;
+        document.getElementById('homeTodaySales').textContent = `₱${this.formatNumber(todaySales)}`;
+        document.getElementById('homeLowStockCount').textContent = lowStockCount;
     }
 
     // Render overview
@@ -919,22 +1160,31 @@ class InventorySystem {
         const totalItems = this.inventory.length;
         const totalQuantity = this.inventory.reduce((sum, item) => sum + (parseInt(item.quantity) || 0), 0);
         
-        // Calculate total cost (what we paid)
+        // Calculate CURRENT INVENTORY VALUE (what we paid for items in stock)
         const totalCost = this.inventory.reduce((sum, item) => {
             const qty = parseInt(item.quantity) || 0;
             const price = parseFloat(item.price) || 0;
             return sum + (qty * price);
         }, 0);
         
-        // Calculate total revenue (what we can sell for)
+        // Calculate CURRENT INVENTORY SELL VALUE (what we can get if we sell everything now)
         const totalRevenue = this.inventory.reduce((sum, item) => {
             const qty = parseInt(item.quantity) || 0;
             const sellPrice = parseFloat(item.sellPrice || item.price) || 0;
             return sum + (qty * sellPrice);
         }, 0);
         
-        // Calculate potential profit
-        const totalProfit = totalRevenue - totalCost;
+        // Calculate POTENTIAL PROFIT from current inventory
+        const potentialProfit = totalRevenue - totalCost;
+        
+        // Calculate ACTUAL PROFIT from sales history
+        const salesHistory = this.history.filter(h => h.action === 'SALE');
+        const actualProfit = salesHistory.reduce((sum, sale) => {
+            const qty = parseInt(sale.quantity) || 0;
+            const costPrice = parseFloat(sale.price) || 0;
+            const sellPrice = parseFloat(sale.sellPrice || sale.price) || 0;
+            return sum + ((sellPrice - costPrice) * qty);
+        }, 0);
         
         // Calculate loss from deleted items (avoid counting duplicates by tracking unique items)
         const deletedItems = this.history.filter(h => h.action === 'DELETE');
@@ -953,14 +1203,14 @@ class InventorySystem {
             return sum + (qty * price);
         }, 0);
 
-        // Update stat cards
+        // Update stat cards - show CURRENT INVENTORY VALUE and ACTUAL PROFIT from sales
         document.getElementById('totalCost').textContent = `₱${this.formatNumber(totalCost)}`;
         document.getElementById('totalLoss').textContent = `₱${this.formatNumber(totalLoss)}`;
-        document.getElementById('totalProfit').textContent = `${totalProfit >= 0 ? '+' : ''}₱${this.formatNumber(Math.abs(totalProfit))}`;
+        document.getElementById('totalProfit').textContent = `${actualProfit >= 0 ? '+' : ''}₱${this.formatNumber(Math.abs(actualProfit))}`;
         document.getElementById('totalItems').textContent = totalItems.toLocaleString();
         document.getElementById('totalQuantity').textContent = `${totalQuantity.toLocaleString()} units`;
 
-        // Render items summary
+        // Render items summary - shows CURRENT INVENTORY with potential profit per item
         const overviewList = document.getElementById('overviewList');
 
         if (this.inventory.length === 0) {
@@ -972,14 +1222,14 @@ class InventorySystem {
                 const sellPrice = parseFloat(item.sellPrice || item.price) || 0;
                 const itemCost = qty * costPrice;
                 const itemRevenue = qty * sellPrice;
-                const itemProfit = itemRevenue - itemCost;
+                const potentialProfit = itemRevenue - itemCost;
                 
                 return `
                     <div class="overview-item">
                         <div class="overview-item-name">${item.name}</div>
                         <div class="overview-item-qty">Qty: ${qty.toLocaleString()}</div>
                         <div class="overview-item-price">Cost: ₱${this.formatNumber(itemCost)}</div>
-                        <div class="overview-item-total">Profit: ${itemProfit >= 0 ? '+' : ''}₱${this.formatNumber(Math.abs(itemProfit))}</div>
+                        <div class="overview-item-total">Value: ₱${this.formatNumber(itemRevenue)}</div>
                     </div>
                 `;
             }).join('');
@@ -1091,43 +1341,9 @@ class InventorySystem {
 
     // Render low stock alerts
     renderLowStockAlerts() {
-        const lowStockItems = this.inventory.filter(item => {
-            const qty = parseInt(item.quantity) || 0;
-            const reorderPoint = parseInt(item.reorderPoint) || 5;
-            return qty > 0 && qty <= reorderPoint;
-        });
-
-        const lowStockBanner = document.getElementById('lowStockAlert');
-        const lowStockSection = document.getElementById('lowStockSection');
-        const lowStockList = document.getElementById('lowStockList');
-        const lowStockCount = document.getElementById('lowStockCount');
-
-        if (lowStockItems.length > 0) {
-            // Show banner
-            lowStockBanner.style.display = 'block';
-            lowStockCount.textContent = lowStockItems.length;
-
-            // Show section
-            lowStockSection.style.display = 'block';
-            
-            // Render low stock items
-            lowStockList.innerHTML = lowStockItems.map(item => {
-                const qty = parseInt(item.quantity) || 0;
-                const status = qty === 0 ? 'Out of Stock' : qty <= 2 ? 'Critical' : 'Low Stock';
-                
-                return `
-                    <div class="low-stock-item">
-                        <div class="low-stock-item-name">⚠️ ${item.name}</div>
-                        <div class="low-stock-item-qty">Qty: ${qty}</div>
-                        <div class="low-stock-item-status">${status}</div>
-                        <div><button class="btn btn-primary btn-sm" onclick="inventorySystem.editItem('${item.id}')">Restock</button></div>
-                    </div>
-                `;
-            }).join('');
-        } else {
-            lowStockBanner.style.display = 'none';
-            lowStockSection.style.display = 'none';
-        }
+        // This function is no longer needed as we use the global banner
+        // Keep it for compatibility but do nothing
+        this.updateGlobalLowStockBanner();
     }
 
     // Render recent activity
@@ -1147,7 +1363,9 @@ class InventorySystem {
                               entry.action === 'EDIT' ? 'Edited' :
                               entry.action === 'SALE' ? 'Sold' : 'Cleared';
             
-            const amount = entry.quantity * (entry.price || 0);
+            // Use sellPrice for SALE actions, otherwise use price
+            const priceToUse = entry.action === 'SALE' ? (entry.sellPrice || entry.price || 0) : (entry.price || 0);
+            const amount = entry.quantity * priceToUse;
             const timeAgo = this.getTimeAgo(entry.timestamp);
             
             return `
@@ -1283,6 +1501,8 @@ class InventorySystem {
                 id: item.id,
                 name: item.name,
                 price: item.sellPrice || item.price,
+                costPrice: item.price,
+                sellPrice: item.sellPrice || item.price,
                 quantity: 1,
                 maxQuantity: item.quantity
             });
@@ -1328,12 +1548,14 @@ class InventorySystem {
         }
 
         cartItems.innerHTML = this.cart.map(item => {
-            const itemTotal = item.price * item.quantity;
+            const displayPrice = item.sellPrice || item.price;
+            const itemTotal = displayPrice * item.quantity;
+            const itemLabel = item.isLabor ? `🔧 ${item.name}` : item.name;
             return `
                 <div class="cart-item">
                     <div class="cart-item-info">
-                        <div class="cart-item-name">${item.name}</div>
-                        <div class="cart-item-price">₱${item.price.toFixed(2)} each</div>
+                        <div class="cart-item-name">${itemLabel}</div>
+                        <div class="cart-item-price">₱${displayPrice.toFixed(2)} each</div>
                     </div>
                     <div class="cart-item-controls">
                         <button class="qty-btn" onclick="inventorySystem.updateCartQuantity('${item.id}', -1)">-</button>
@@ -1347,7 +1569,10 @@ class InventorySystem {
         }).join('');
 
         // Calculate totals
-        const subtotal = this.cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+        const subtotal = this.cart.reduce((sum, item) => {
+            const displayPrice = item.sellPrice || item.price;
+            return sum + (displayPrice * item.quantity);
+        }, 0);
         const tax = 0; // You can add tax calculation here
         const total = subtotal + tax;
 
@@ -1395,11 +1620,13 @@ class InventorySystem {
                 text: 'Complete Sale',
                 className: 'modal-btn-success',
                 onClick: () => {
-                    // Update inventory
+                    // Update inventory (skip labor items)
                     this.cart.forEach(cartItem => {
-                        const inventoryItem = this.inventory.find(i => i.id === cartItem.id);
-                        if (inventoryItem) {
-                            inventoryItem.quantity -= cartItem.quantity;
+                        if (!cartItem.isLabor) {
+                            const inventoryItem = this.inventory.find(i => i.id === cartItem.id);
+                            if (inventoryItem) {
+                                inventoryItem.quantity -= cartItem.quantity;
+                            }
                         }
                     });
 
@@ -1414,7 +1641,15 @@ class InventorySystem {
 
                     // Add to history
                     this.cart.forEach(cartItem => {
-                        this.addHistory('SALE', cartItem.name, cartItem.quantity, 0, cartItem.price, 'Sale');
+                        if (cartItem.isLabor) {
+                            // Labor: no cost price, all revenue is profit
+                            this.addHistory('SALE', cartItem.name, cartItem.quantity, 0, cartItem.price, 'Service');
+                        } else {
+                            // Regular item: record cost and sell price
+                            const costPrice = cartItem.costPrice || cartItem.price;
+                            const sellPrice = cartItem.sellPrice || cartItem.price;
+                            this.addHistory('SALE', cartItem.name, cartItem.quantity, costPrice, sellPrice, 'Sale');
+                        }
                     });
 
                     // Save and reset
@@ -1428,8 +1663,8 @@ class InventorySystem {
 
                     setTimeout(() => {
                         this.showModal('✅', 'Sale Completed!', `Total: ₱${total.toFixed(2)}. Thank you for your purchase!`);
-                        // Check for low stock after sale
-                        setTimeout(() => this.checkLowStockModal(), 1500);
+                        // Update low stock banner after sale
+                        setTimeout(() => this.updateGlobalLowStockBanner(), 1500);
                     }, 300);
                 }
             }
@@ -1474,6 +1709,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.key === '?' && !e.target.matches('input, textarea')) {
             e.preventDefault();
             keyboardHelp.style.display = 'flex';
+        }
+        
+        // Close labor modal with ESC
+        if (e.key === 'Escape') {
+            const laborModal = document.getElementById('laborModal');
+            if (laborModal && laborModal.style.display === 'flex') {
+                inventorySystem.closeLaborModal();
+            }
         }
     });
 });
