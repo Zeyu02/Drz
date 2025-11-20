@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#4CAF50">
     <meta name="description" content="Bicycle Parts & Services Inventory Management System">
     <title>Inventory System</title>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=5.0">
     <link rel="manifest" href="manifest.json">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -50,6 +50,16 @@
 
     <!-- Main Content Area -->
     <div class="main-container">
+        <!-- Global Quick Search Bar -->
+        <div class="global-search-container">
+            <div class="global-search-wrapper">
+                <span class="global-search-icon">🔍</span>
+                <input type="text" id="globalSearch" placeholder="Quick search items by name or category..." class="global-search-input">
+                <button class="global-search-clear" id="globalSearchClear" style="display: none;">✕</button>
+            </div>
+            <div id="globalSearchResults" class="global-search-results" style="display: none;"></div>
+        </div>
+
         <!-- Global Low Stock Warning Banner (Fixed Top-Right) -->
         <div id="globalLowStockBanner" class="global-low-stock-banner" style="display: none;">
             <span class="banner-icon">⚠️</span>
@@ -62,7 +72,7 @@
         <!-- Home Page -->
         <div id="home-page" class="page active">
             <div class="page-header">
-                <h1>🏠 Welcome to DRZ Inventory</h1>
+                <h1>Welcome to DRZ Inventory</h1>
                 <p style="color: #666; margin-top: 10px;">Bicycle Parts & Services Management System</p>
             </div>
             
@@ -189,8 +199,12 @@
                                 <option value="Rim">Rim</option>
                                 <option value="Spokes">Spokes</option>
                                 <option value="Brake Pad">Brake Pad</option>
+                                <option value="Sealant">Sealant</option>
                                 <option value="Other">Other</option>
                             </select>
+                            <button type="button" class="btn btn-secondary btn-block" id="addCategoryBtn" style="margin-top: 8px;">
+                                ➕ Add Category
+                            </button>
                         </div>
                         <div class="form-row">
                             <label>Barcode/SKU</label>
@@ -227,7 +241,7 @@
                 <div class="card-header">
                     <h2>Current Inventory</h2>
                     <div class="inventory-controls">
-                        <input type="text" id="searchInventory" placeholder="🔍 Search by name or barcode..." class="search-input">
+                        <input type="text" id="searchInventory" placeholder="🔍 Search by name..." class="search-input">
                         <select id="filterCategory" class="filter-select">
                             <option value="">All Categories</option>
                         </select>
@@ -334,10 +348,10 @@
                     <div class="card">
                         <div class="card-header">
                             <h2>Products</h2>
-                            <input type="text" id="searchPOS" placeholder="🔍 Search or scan barcode..." class="search-input">
+                            <input type="text" id="searchPOS" placeholder="🔍 Search..." class="search-input">
                         </div>
                         <div class="pos-labor-section">
-                            <button id="addLaborBtn" class="btn-labor">🔧 Add Labor/Service</button>
+                            <button id="addLaborBtn" class="btn-labor">🔧 Add Labor</button>
                         </div>
                         <div class="pos-categories">
                             <button class="category-btn active" data-category="">All</button>
@@ -479,6 +493,24 @@
                     </div>
                 </div>
             </div>
+
+            <!-- Labor Services Earnings Section -->
+            <div class="card">
+                <h2>🔧 Labor & Services Earnings</h2>
+                <div class="analytics-stats" style="margin-bottom: 20px;">
+                    <div class="analytics-stat-card">
+                        <div class="analytics-stat-label">Total Services Revenue</div>
+                        <div class="analytics-stat-value" id="totalLaborRevenue">₱0.00</div>
+                    </div>
+                    <div class="analytics-stat-card">
+                        <div class="analytics-stat-label">Services Performed</div>
+                        <div class="analytics-stat-value" id="totalLaborCount">0</div>
+                    </div>
+                </div>
+                <div id="laborServicesList" class="overview-list">
+                    <p class="empty-message">No labor services recorded yet.</p>
+                </div>
+            </div>
         </div>
 
         <!-- History Page -->
@@ -518,17 +550,41 @@
             </div>
             <div class="labor-modal-body">
                 <div class="form-row">
-                    <label>Service Name *</label>
+                    <label>Labor</label>
                     <input type="text" id="laborServiceName" placeholder="e.g., Brake Adjustment, Tire Change, Chain Repair" class="labor-input">
                 </div>
                 <div class="form-row">
-                    <label>Service Price (₱) *</label>
+                    <label>Labor Price (₱) *</label>
                     <input type="number" id="laborServicePrice" placeholder="0.00" min="0" step="0.01" class="labor-input">
                 </div>
             </div>
             <div class="labor-modal-footer">
                 <button class="btn btn-secondary" onclick="inventorySystem.closeLaborModal()">Cancel</button>
-                <button class="btn btn-primary" onclick="inventorySystem.submitLaborService()">Add to Cart</button>
+                <button class="btn btn-primary" onclick="inventorySystem.submitLaborService()">Proceed</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Custom Category Modal -->
+    <div id="customCategoryModal" class="modal-overlay" style="display: none;">
+        <div class="labor-modal-content">
+            <div class="labor-modal-header">
+                <h2>➕ Add Category</h2>
+                <button class="labor-modal-close" onclick="inventorySystem.closeCustomCategoryModal()">✕</button>
+            </div>
+            <div class="labor-modal-body">
+                <div class="form-row">
+                    <label>Category Name *</label>
+                    <input type="text" id="customCategoryName" placeholder="e.g., Chains, Cables, Grips" class="labor-input">
+                </div>
+                <div class="form-row">
+                    <label>Your Custom Categories</label>
+                    <div id="customCategoriesList" style="margin-top: 10px;"></div>
+                </div>
+            </div>
+            <div class="labor-modal-footer">
+                <button class="btn btn-secondary" onclick="inventorySystem.closeCustomCategoryModal()">Close</button>
+                <button class="btn btn-primary" onclick="inventorySystem.addCustomCategory()">Add Category</button>
             </div>
         </div>
     </div>
@@ -556,8 +612,12 @@
                         <span>Save Item</span>
                     </div>
                     <div class="shortcut-item">
+                        <kbd>Ctrl</kbd> + <kbd>K</kbd>
+                        <span>Global Search</span>
+                    </div>
+                    <div class="shortcut-item">
                         <kbd>Ctrl</kbd> + <kbd>F</kbd>
-                        <span>Focus Search</span>
+                        <span>Global Search</span>
                     </div>
                 </div>
                 <div class="shortcut-section">

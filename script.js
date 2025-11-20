@@ -4,6 +4,7 @@ class InventorySystem {
         this.inventory = this.loadFromStorage('inventory') || [];
         this.history = this.loadFromStorage('history') || [];
         this.sales = this.loadFromStorage('sales') || [];
+        this.customCategories = this.loadFromStorage('customCategories') || [];
         this.cart = [];
         this.editingItemId = null;
         this.analyticsPeriod = 'today';
@@ -16,6 +17,7 @@ class InventorySystem {
         this.initializeEventListeners();
         this.initializeNavigation();
         this.initializeUnsavedChangesWarning();
+        this.loadCategoriesIntoDropdown();
         this.render();
         this.renderPOS();
         
@@ -146,6 +148,30 @@ class InventorySystem {
         document.getElementById('cancelEditBtn').addEventListener('click', () => this.cancelEdit());
         document.getElementById('clearHistoryBtn').addEventListener('click', () => this.clearHistory());
         document.getElementById('exportHistoryBtn').addEventListener('click', () => this.exportHistory());
+        document.getElementById('addCategoryBtn').addEventListener('click', () => this.openCustomCategoryModal());
+
+        // Global search
+        const globalSearch = document.getElementById('globalSearch');
+        const globalSearchClear = document.getElementById('globalSearchClear');
+        
+        globalSearch.addEventListener('input', (e) => {
+            this.handleGlobalSearch(e.target.value);
+            globalSearchClear.style.display = e.target.value ? 'flex' : 'none';
+        });
+        
+        globalSearchClear.addEventListener('click', () => {
+            globalSearch.value = '';
+            globalSearchClear.style.display = 'none';
+            document.getElementById('globalSearchResults').style.display = 'none';
+        });
+
+        // Close search results when clicking outside
+        document.addEventListener('click', (e) => {
+            const searchContainer = document.querySelector('.global-search-container');
+            if (!searchContainer.contains(e.target)) {
+                document.getElementById('globalSearchResults').style.display = 'none';
+            }
+        });
 
         // Search and filter
         document.getElementById('searchInventory').addEventListener('input', (e) => {
@@ -283,16 +309,16 @@ class InventorySystem {
                 }
             }
 
+            // Ctrl/Cmd + K for global search
+            if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+                e.preventDefault();
+                document.getElementById('globalSearch').focus();
+            }
+
             // Ctrl/Cmd + F to focus search
             if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
-                const activePage = document.querySelector('.page.active');
-                if (activePage.id === 'items-page') {
-                    e.preventDefault();
-                    document.getElementById('searchInventory').focus();
-                } else if (activePage.id === 'pos-page') {
-                    e.preventDefault();
-                    document.getElementById('searchPOS').focus();
-                }
+                e.preventDefault();
+                document.getElementById('globalSearch').focus();
             }
 
             // Number keys 1-5 for quick navigation
@@ -398,6 +424,13 @@ class InventorySystem {
         const modalMessage = document.getElementById('modalMessage');
         const modalActions = document.getElementById('modalActions');
 
+        // Check if all elements exist
+        if (!overlay || !modalIcon || !modalTitle || !modalMessage || !modalActions) {
+            console.error('Modal elements not found:', { overlay, modalIcon, modalTitle, modalMessage, modalActions });
+            alert(`${icon} ${title}\n${message}`);
+            return;
+        }
+
         modalIcon.textContent = icon;
         modalTitle.textContent = title;
         modalMessage.textContent = message;
@@ -479,7 +512,7 @@ class InventorySystem {
 
         this.cart.push(laborItem);
         this.renderCart();
-        this.saveToLocalStorage();
+        this.saveToStorage('cart', this.cart);
         this.closeLaborModal();
         
         // Show success message
@@ -516,10 +549,16 @@ class InventorySystem {
 
         this.cart.push(laborItem);
         this.renderCart();
-        this.saveToLocalStorage();
-        this.closeLaborModal();
+        this.saveToStorage('cart', this.cart);
         
-        // No success modal - user can see it directly in cart
+        // Close modal immediately
+        document.getElementById('laborModal').style.display = 'none';
+        
+        // Clear inputs
+        document.getElementById('laborServiceName').value = '';
+        document.getElementById('laborServicePrice').value = '';
+        
+        // No success modal - just close and done!
     }
 
     // Handle image upload
@@ -657,10 +696,13 @@ class InventorySystem {
         
         // Render all views immediately
         this.renderInventory();
+        this.renderViewInventory();
         this.renderHistory();
         this.renderPOS();
         this.renderOverview();
+        this.renderHome();
         this.updateCategoryFilters();
+        this.updateGlobalLowStockBanner();
 
         // Clear inputs
         nameInput.value = '';
@@ -749,6 +791,95 @@ class InventorySystem {
         document.getElementById('cancelEditBtn').style.display = 'none';
     }
 
+    // Quick Add Stock to existing item
+    quickAddStock(id) {
+        const item = this.inventory.find(i => i.id === id);
+        if (!item) return;
+
+        const currentQty = parseInt(item.quantity) || 0;
+        
+        // Show input modal
+        const modalOverlay = document.getElementById('modalOverlay');
+        const modalContent = modalOverlay.querySelector('.modal-content');
+        
+        modalContent.innerHTML = `
+            <div class="modal-icon">📦</div>
+            <h2>Add Stock to "${item.name}"</h2>
+            <p style="color: #666; margin-bottom: 20px;">Current Stock: <strong>${currentQty}</strong> units</p>
+            <div style="margin-bottom: 25px;">
+                <input type="number" id="addStockQuantity" 
+                       placeholder="Enter quantity to add" 
+                       min="1" 
+                       value="1"
+                       style="width: 100%; padding: 12px 15px; border: 2px solid #e0e0e0; border-radius: 8px; font-size: 1rem; text-align: center;"
+                       autofocus>
+            </div>
+            <div class="modal-actions">
+                <button class="modal-btn modal-btn-secondary" onclick="inventorySystem.closeModal()">Cancel</button>
+                <button class="modal-btn modal-btn-success" onclick="inventorySystem.confirmAddStock('${id}')">Add Stock</button>
+            </div>
+        `;
+        
+        modalOverlay.classList.add('active');
+        
+        // Focus and select input after modal opens
+        setTimeout(() => {
+            const input = document.getElementById('addStockQuantity');
+            if (input) {
+                input.focus();
+                input.select();
+                
+                // Allow Enter key to submit
+                input.addEventListener('keypress', (e) => {
+                    if (e.key === 'Enter') {
+                        this.confirmAddStock(id);
+                    }
+                });
+            }
+        }, 100);
+    }
+
+    // Confirm adding stock
+    confirmAddStock(id) {
+        const item = this.inventory.find(i => i.id === id);
+        if (!item) return;
+
+        const quantityInput = document.getElementById('addStockQuantity');
+        const addQty = parseInt(quantityInput.value);
+
+        if (!addQty || addQty < 1) {
+            alert('Please enter a valid quantity (minimum 1)');
+            quantityInput.focus();
+            return;
+        }
+
+        const oldQty = parseInt(item.quantity) || 0;
+        const newQty = oldQty + addQty;
+
+        // Update quantity
+        item.quantity = newQty;
+        
+        // Add to history
+        this.addHistory('ADD STOCK', item.name, addQty, item.price, item.sellPrice || item.price, item.category);
+        
+        // Save and update
+        this.saveToStorage('inventory', this.inventory);
+        this.renderInventory();
+        this.renderViewInventory();
+        this.renderHistory();
+        this.renderOverview();
+        this.renderPOS();
+        this.renderHome();
+        this.updateGlobalLowStockBanner();
+        
+        // Close modal and show success
+        this.closeModal();
+        
+        setTimeout(() => {
+            this.showModal('✅', 'Stock Added!', `Added ${addQty} units to "${item.name}"\n\nPrevious: ${oldQty} → New: ${newQty}`);
+        }, 300);
+    }
+
     // Delete item
     deleteItem(id) {
         const item = this.inventory.find(i => i.id === id);
@@ -769,10 +900,13 @@ class InventorySystem {
                     this.addHistory('DELETE', item.name, item.quantity, item.price, item.sellPrice || item.price, item.category);
                     this.saveToStorage('inventory', this.inventory);
                     this.renderInventory();
+                    this.renderViewInventory();
                     this.renderHistory();
                     this.renderOverview();
                     this.renderPOS();
+                    this.renderHome();
                     this.updateCategoryFilters();
+                    this.updateGlobalLowStockBanner();
                     setTimeout(() => {
                         this.showModal('🗑️', 'Item Deleted', `"${item.name}" has been removed from inventory.`);
                     }, 300);
@@ -1111,7 +1245,7 @@ class InventorySystem {
                 : `<div class="view-card-image-placeholder">🚴</div>`;
             
             return `
-                <div class="view-inventory-card ${stockClass}">
+                <div class="view-inventory-card ${stockClass}" data-item-id="${item.id}">
                     ${imageDisplay}
                     <div class="view-card-info">
                         <h3 class="view-card-title">${item.name}</h3>
@@ -1122,6 +1256,9 @@ class InventorySystem {
                             ${stockBadge}
                         </div>
                         <p class="view-card-price">Price: ₱${this.formatNumber(sellPrice)}</p>
+                        <button class="btn-add-stock" onclick="inventorySystem.quickAddStock('${item.id}')">
+                            📦 Add Stock
+                        </button>
                     </div>
                 </div>
             `;
@@ -1243,6 +1380,9 @@ class InventorySystem {
         
         // Render analytics
         this.renderAnalytics();
+        
+        // Render labor services
+        this.renderLaborServices();
     }
 
     // Render analytics
@@ -1346,6 +1486,56 @@ class InventorySystem {
         this.updateGlobalLowStockBanner();
     }
 
+    // Render labor services
+    renderLaborServices() {
+        // Get all labor services from history (category = 'Service')
+        const laborServices = this.history.filter(entry => 
+            entry.action === 'SALE' && entry.category === 'Service'
+        );
+
+        // Calculate totals
+        const totalRevenue = laborServices.reduce((sum, service) => {
+            return sum + (parseFloat(service.sellPrice || service.price) * parseInt(service.quantity));
+        }, 0);
+
+        const totalCount = laborServices.reduce((sum, service) => {
+            return sum + parseInt(service.quantity);
+        }, 0);
+
+        // Update stats
+        document.getElementById('totalLaborRevenue').textContent = `₱${this.formatNumber(totalRevenue)}`;
+        document.getElementById('totalLaborCount').textContent = totalCount.toLocaleString();
+
+        // Group services by name and calculate totals
+        const serviceGroups = {};
+        laborServices.forEach(service => {
+            if (!serviceGroups[service.itemName]) {
+                serviceGroups[service.itemName] = {
+                    name: service.itemName,
+                    count: 0,
+                    revenue: 0
+                };
+            }
+            serviceGroups[service.itemName].count += parseInt(service.quantity);
+            serviceGroups[service.itemName].revenue += parseFloat(service.sellPrice || service.price) * parseInt(service.quantity);
+        });
+
+        const servicesList = document.getElementById('laborServicesList');
+        const sortedServices = Object.values(serviceGroups).sort((a, b) => b.revenue - a.revenue);
+
+        if (sortedServices.length === 0) {
+            servicesList.innerHTML = '<p class="empty-message">No labor services recorded yet.</p>';
+        } else {
+            servicesList.innerHTML = sortedServices.map(service => `
+                <div class="overview-item">
+                    <div class="overview-item-name">🔧 ${service.name}</div>
+                    <div class="overview-item-qty">Performed: ${service.count}x</div>
+                    <div class="overview-item-total">Revenue: ₱${this.formatNumber(service.revenue)}</div>
+                </div>
+            `).join('');
+        }
+    }
+
     // Render recent activity
     renderRecentActivity() {
         const recentActivity = document.getElementById('recentActivity');
@@ -1405,17 +1595,23 @@ class InventorySystem {
         }
 
         historyList.innerHTML = this.history.map(entry => {
-            const actionClass = entry.action.toLowerCase() + '-action';
+            const actionClass = entry.action.toLowerCase().replace(/ /g, '-') + '-action';
             const actionColor = entry.action === 'ADD' ? 'action-add' : 
                                entry.action === 'DELETE' ? 'action-delete' : 
                                entry.action === 'EDIT' ? 'action-edit' :
                                entry.action === 'SALE' ? 'action-sale' :
+                               entry.action === 'ADD STOCK' ? 'action-add-stock' :
+                               entry.action === 'ADD CATEGORY' ? 'action-add-category' :
+                               entry.action === 'DELETE CATEGORY' ? 'action-delete-category' :
                                'action-clear';
 
             const actionIcon = entry.action === 'ADD' ? '➕ ADDED' : 
                               entry.action === 'DELETE' ? '🗑️ DELETED' : 
                               entry.action === 'EDIT' ? '✏️ EDITED' :
                               entry.action === 'SALE' ? '💰 SOLD' : 
+                              entry.action === 'ADD STOCK' ? '📦 ADDED STOCK' :
+                              entry.action === 'ADD CATEGORY' ? '📂 ADDED CATEGORY' :
+                              entry.action === 'DELETE CATEGORY' ? '📂 DELETED CATEGORY' :
                               '🧹 CLEARED';
 
             const priceInfo = entry.price !== undefined ? 
@@ -1598,6 +1794,7 @@ class InventorySystem {
                 onClick: () => {
                     this.cart = [];
                     this.renderCart();
+                    this.saveToStorage('cart', this.cart);
                 }
             }
         ]);
@@ -1607,7 +1804,10 @@ class InventorySystem {
     checkout() {
         if (this.cart.length === 0) return;
 
-        const total = this.cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+        const total = this.cart.reduce((sum, item) => {
+            const sellPrice = item.sellPrice || item.price;
+            return sum + (sellPrice * item.quantity);
+        }, 0);
         const itemCount = this.cart.reduce((sum, item) => sum + item.quantity, 0);
 
         this.showModal('💳', 'Complete Sale?', `Total: ₱${total.toFixed(2)} (${itemCount} items)`, [
@@ -1643,7 +1843,8 @@ class InventorySystem {
                     this.cart.forEach(cartItem => {
                         if (cartItem.isLabor) {
                             // Labor: no cost price, all revenue is profit
-                            this.addHistory('SALE', cartItem.name, cartItem.quantity, 0, cartItem.price, 'Service');
+                            const laborPrice = cartItem.sellPrice || cartItem.price;
+                            this.addHistory('SALE', cartItem.name, cartItem.quantity, 0, laborPrice, 'Service');
                         } else {
                             // Regular item: record cost and sell price
                             const costPrice = cartItem.costPrice || cartItem.price;
@@ -1659,6 +1860,9 @@ class InventorySystem {
 
                     this.renderCart();
                     this.renderPOS();
+                    this.renderInventory();
+                    this.renderViewInventory();
+                    this.renderHome();
                     this.render();
 
                     setTimeout(() => {
@@ -1669,6 +1873,212 @@ class InventorySystem {
                 }
             }
         ]);
+    }
+
+    // Global Search Functionality
+    handleGlobalSearch(searchTerm) {
+        const resultsContainer = document.getElementById('globalSearchResults');
+        
+        if (!searchTerm.trim()) {
+            resultsContainer.style.display = 'none';
+            return;
+        }
+
+        // Search through inventory
+        const results = this.inventory.filter(item => {
+            const term = searchTerm.toLowerCase();
+            return item.name.toLowerCase().includes(term) ||
+                   (item.barcode && item.barcode.toLowerCase().includes(term)) ||
+                   (item.category && item.category.toLowerCase().includes(term));
+        }).slice(0, 8); // Limit to 8 results
+
+        if (results.length === 0) {
+            resultsContainer.innerHTML = '<div class="global-search-empty">No items found matching your search.</div>';
+            resultsContainer.style.display = 'block';
+            return;
+        }
+
+        resultsContainer.innerHTML = results.map(item => {
+            const quantity = parseInt(item.quantity) || 0;
+            const sellPrice = parseFloat(item.sellPrice || item.price) || 0;
+            
+            let stockClass = 'in-stock';
+            let stockText = `${quantity} in stock`;
+            if (quantity === 0) {
+                stockClass = 'out-of-stock';
+                stockText = 'Out of stock';
+            } else if (quantity <= 5) {
+                stockClass = 'low-stock';
+                stockText = `${quantity} in stock`;
+            }
+            
+            const imageDisplay = item.image 
+                ? `<img src="${item.image}" class="global-search-result-image" alt="${item.name}">` 
+                : `<div class="global-search-result-image-placeholder">🚴</div>`;
+            
+            return `
+                <div class="global-search-result-item" onclick="inventorySystem.viewItemDetails('${item.id}')">
+                    ${imageDisplay}
+                    <div class="global-search-result-info">
+                        <div class="global-search-result-name">${item.name}</div>
+                        <div class="global-search-result-details">
+                            ${item.category || 'Uncategorized'} • ₱${this.formatNumber(sellPrice)}
+                            ${item.barcode ? ` • ${item.barcode}` : ''}
+                        </div>
+                    </div>
+                    <div class="global-search-result-stock ${stockClass}">${stockText}</div>
+                </div>
+            `;
+        }).join('');
+        
+        resultsContainer.style.display = 'block';
+    }
+
+    // View item details from search
+    viewItemDetails(itemId) {
+        // Close search results
+        document.getElementById('globalSearchResults').style.display = 'none';
+        document.getElementById('globalSearch').value = '';
+        document.getElementById('globalSearchClear').style.display = 'none';
+        
+        // Navigate to view inventory page and scroll to item
+        this.navigateToPage('view-inventory');
+        
+        // Highlight the item
+        setTimeout(() => {
+            const itemCard = document.querySelector(`[data-item-id="${itemId}"]`);
+            if (itemCard) {
+                itemCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                itemCard.style.animation = 'pulse 1s ease 3';
+            }
+        }, 300);
+    }
+
+    // Custom Category Management
+    openCustomCategoryModal() {
+        document.getElementById('customCategoryModal').style.display = 'flex';
+        document.getElementById('customCategoryName').value = '';
+        document.getElementById('customCategoryName').focus();
+        this.renderCustomCategories();
+    }
+
+    closeCustomCategoryModal() {
+        document.getElementById('customCategoryModal').style.display = 'none';
+    }
+
+    renderCustomCategories() {
+        const list = document.getElementById('customCategoriesList');
+        
+        if (this.customCategories.length === 0) {
+            list.innerHTML = '<p style="color: #999; font-size: 0.85rem; font-style: italic;">No custom categories yet.</p>';
+            return;
+        }
+
+        list.innerHTML = this.customCategories.map(cat => `
+            <div class="custom-category-item">
+                <span class="custom-category-name">${cat}</span>
+                <button class="custom-category-delete" onclick="inventorySystem.deleteCustomCategory('${cat}')">🗑️ Delete</button>
+            </div>
+        `).join('');
+    }
+
+    addCustomCategory() {
+        const input = document.getElementById('customCategoryName');
+        const categoryName = input.value.trim();
+
+        if (!categoryName) {
+            alert('Please enter a category name!');
+            input.focus();
+            return;
+        }
+
+        // Check if category already exists (case insensitive)
+        const existsInCustom = this.customCategories.some(cat => cat.toLowerCase() === categoryName.toLowerCase());
+        
+        // Check if it matches a default category
+        const defaultCategories = [
+            'Complete Bikes', 'Frames', 'Wheels', 'Brakes', 'Drivetrain', 'Handlebars', 
+            'Pedals', 'Seats', 'Tires', 'Accessories', 'Sealed Bearing', 'Tube', 
+            'Bottom Bracket', 'Headset', 'Shades', 'Socks', 'Cleats Attachment', 
+            'Spacer', 'Freehub', 'Hub', 'Rotor', 'Air Fork', 'Rigid Fork', 'Rim', 
+            'Spokes', 'Brake Pad', 'Sealant', 'Other'
+        ];
+        const existsInDefaults = defaultCategories.some(cat => cat.toLowerCase() === categoryName.toLowerCase());
+
+        if (existsInCustom || existsInDefaults) {
+            this.showModal('⚠️', 'Category Exists', `The category "${categoryName}" already exists!`);
+            input.focus();
+            return;
+        }
+
+        // Add category
+        this.customCategories.push(categoryName);
+        this.saveToStorage('customCategories', this.customCategories);
+        
+        // Add to history
+        this.addHistory('ADD CATEGORY', categoryName, 0, 0, 0, 'Category');
+        
+        // Update dropdown
+        this.loadCategoriesIntoDropdown();
+        
+        // Clear input and update display
+        input.value = '';
+        this.renderCustomCategories();
+        
+        // Close custom category modal first
+        this.closeCustomCategoryModal();
+        
+        // Show success modal with delay
+        setTimeout(() => {
+            this.showModal('✅', 'Category Added', `"${categoryName}" has been added to your categories.`);
+        }, 200);
+    }
+
+    deleteCustomCategory(categoryName) {
+        const confirmDelete = confirm(`Are you sure you want to delete the category "${categoryName}"?\n\nNote: Items using this category will not be deleted, but the category will no longer appear in the dropdown.`);
+        
+        if (!confirmDelete) return;
+
+        this.customCategories = this.customCategories.filter(cat => cat !== categoryName);
+        this.saveToStorage('customCategories', this.customCategories);
+        
+        // Add to history
+        this.addHistory('DELETE CATEGORY', categoryName, 0, 0, 0, 'Category');
+        
+        // Update dropdown
+        this.loadCategoriesIntoDropdown();
+        
+        // Update display
+        this.renderCustomCategories();
+        
+        setTimeout(() => {
+            this.showModal('🗑️', 'Category Deleted', `"${categoryName}" has been removed from your categories.`);
+        }, 300);
+    }
+
+    loadCategoriesIntoDropdown() {
+        const categorySelect = document.getElementById('itemCategory');
+        
+        // Default categories
+        const defaultCategories = [
+            'Complete Bikes', 'Frames', 'Wheels', 'Brakes', 'Drivetrain', 'Handlebars', 
+            'Pedals', 'Seats', 'Tires', 'Accessories', 'Sealed Bearing', 'Tube', 
+            'Bottom Bracket', 'Headset', 'Shades', 'Socks', 'Cleats Attachment', 
+            'Spacer', 'Freehub', 'Hub', 'Rotor', 'Air Fork', 'Rigid Fork', 'Rim', 
+            'Spokes', 'Brake Pad', 'Sealant', 'Other'
+        ];
+
+        // Combine default and custom categories, then sort alphabetically
+        const allCategories = [...defaultCategories, ...this.customCategories].sort();
+
+        // Build options HTML
+        let optionsHTML = '<option value="">Select Category</option>';
+        
+        allCategories.forEach(cat => {
+            optionsHTML += `<option value="${cat}">${cat}</option>`;
+        });
+
+        categorySelect.innerHTML = optionsHTML;
     }
 
     // Render everything
@@ -1711,11 +2121,25 @@ document.addEventListener('DOMContentLoaded', () => {
             keyboardHelp.style.display = 'flex';
         }
         
-        // Close labor modal with ESC
+        // Close modals with ESC
         if (e.key === 'Escape') {
             const laborModal = document.getElementById('laborModal');
             if (laborModal && laborModal.style.display === 'flex') {
                 inventorySystem.closeLaborModal();
+            }
+            const categoryModal = document.getElementById('customCategoryModal');
+            if (categoryModal && categoryModal.style.display === 'flex') {
+                inventorySystem.closeCustomCategoryModal();
+            }
+        }
+        
+        // Enter to add category
+        const activeCategoryModal = document.getElementById('customCategoryModal');
+        if (activeCategoryModal && activeCategoryModal.style.display === 'flex' && e.key === 'Enter') {
+            const categoryInput = document.getElementById('customCategoryName');
+            if (document.activeElement === categoryInput) {
+                e.preventDefault();
+                inventorySystem.addCustomCategory();
             }
         }
     });
